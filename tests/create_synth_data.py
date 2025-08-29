@@ -16,7 +16,7 @@ def create_player_stats_data():
         "cost": np.random.uniform(4.0, 12.0, size=100).round(1),
     }
     df = pd.DataFrame(data)
-    df.to_csv(os.path.join(DATA_DIR, "player_stats.csv"), index=False)
+    df.to_csv(os.path.join(DATA_DIR, "playerstats.csv"), index=False)
 
 def create_match_results_data():
     """Generate synthetic match results data."""

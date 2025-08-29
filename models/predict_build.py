@@ -12,6 +12,10 @@ def build_training_frame(paths: Paths) -> pd.DataFrame:
     matches, fixtures, pms, _ = load_by_gameweek(paths)
     if pms.empty or matches.empty:
         raise RuntimeError("Could not load playermatchstats/matches from By Gameweek; check your data path.")
+    print(pms.columns)
+    # Ensure position exists
+    if "element_type" not in players.columns and "position" not in players.columns:
+        raise RuntimeError("No position info found in season data (element_type/position). Update loaders or provide a map.")
     pm = attach_match_side(pms, matches, players)
     feat = rolling_player_features(pm)
     return feat
@@ -30,11 +34,20 @@ def build_fixture_features(paths: Paths, gw: int):
 
     team_ids = pd.unique(pd.concat([fixtures["home_team"], fixtures["away_team"]], ignore_index=True)) if not fixtures.empty else np.array([])
     candidates = players[players["team_id"].isin(team_ids)].copy()
-    candidates["position"] = candidates["element_type"].map({1:"GKP",2:"DEF",3:"MID",4:"FWD"})
+    # Use precomputed position from master tables (works even if GW snapshots lack element_type)
+    if "position" not in candidates.columns:
+        # try to derive from element_type if present
+        if "element_type" in candidates.columns:
+            candidates["position"] = candidates["element_type"].map({1:"GKP",2:"DEF",3:"MID",4:"FWD"})
+        else:
+            raise RuntimeError("Player positions not available in any source. Cannot build fixture candidates.")
 
     rows = []
+
     for _, fx in fixtures.iterrows():
         for team_side, opp_side, is_home in (("home_team", "away_team", 1), ("away_team", "home_team", 0)):
+            if pd.isna(fx[team_side]) or pd.isna(fx[opp_side]):
+                continue  # Skip rows with missing team data
             team_id = int(fx[team_side])
             opp_id = int(fx[opp_side])
             team_players = candidates[candidates["team_id"] == team_id]
@@ -50,6 +63,7 @@ def build_fixture_features(paths: Paths, gw: int):
                     "team_elo": fx.get("home_team_elo" if is_home else "away_team_elo", np.nan),
                     "opp_elo": fx.get("away_team_elo" if is_home else "home_team_elo", np.nan),
                 })
+
     feat_future = pd.DataFrame(rows)
     if feat_future.empty:
         raise RuntimeError(f"No fixtures found for GW{gw} at {gw_dir}")
@@ -66,7 +80,7 @@ def build_fixture_features(paths: Paths, gw: int):
     feat = feat.rename(columns=rename)
     feat = feat.drop(columns=[c for c in feat.columns if c.startswith("hist_")], errors="ignore")
 
-    keep_player_cols = ["player_id", "team_id", "element_type", "now_cost", "web_name"]
+    keep_player_cols = ["player_id", "team_id", "now_cost", "web_name", "position", "element_type"]
     players_small = players[players.columns.intersection(keep_player_cols)].copy()
     feat = feat.merge(players_small, on="player_id", how="left")
     return feat, players, teams
